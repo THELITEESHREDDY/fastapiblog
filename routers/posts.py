@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 import models
+from auth import current_user
 from database import get_db
 from schemas import PostCreate, PostResponse, PostUpdate
 
@@ -16,23 +17,23 @@ router = APIRouter()
     response_model=PostResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def create_post(post :PostCreate, db:Annotated[AsyncSession, Depends(get_db)]):
+async def create_post(post :PostCreate, current_user:current_user ,db:Annotated[AsyncSession, Depends(get_db)]):
 
-    result = await db.execute(select(models.User).where(models.User.id == post.user_id))
-    user = result.scalars().first()
+    # result = await db.execute(select(models.User).where(models.User.id == post.user_id))
+    # user = result.scalars().first()
 
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found",
-        )
+    # if not user:
+    #     raise HTTPException(
+    #         status_code=status.HTTP_404_NOT_FOUND,
+    #         detail="User not found",
+    #     )
 
     new_post = models.Post(
        
         
         title = post.title,
         content = post.content,
-        user_id = post.user_id
+        user_id = current_user.id
     )
     
     db.add(new_post)
@@ -67,7 +68,7 @@ async def get_post(post_id : int, db: Annotated[AsyncSession, Depends(get_db)]):
 
 
 @router.put("/{post_id}", response_model=PostResponse)
-async def update_post_full(post_id : int,post_data: PostCreate, db: Annotated[AsyncSession, Depends(get_db)]):
+async def update_post_full(post_id : int,post_data: PostCreate, current_user:current_user, db: Annotated[AsyncSession, Depends(get_db)]):
 
     result = await db.execute(
         select(models.Post).where(models.Post.id == post_id)
@@ -78,21 +79,27 @@ async def update_post_full(post_id : int,post_data: PostCreate, db: Annotated[As
     if not post :
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
 
-    if post_data.user_id != post.user_id:
-        result = db.execute(
-            select(models.User).where(models.User.id == post_data.user_id)
-        )
-        user = result.scalars().first()
+    # if post_data.user_id != post.user_id:
+    #     result = db.execute(
+    #         select(models.User).where(models.User.id == post_data.user_id)
+    #     )
+    #     user = result.scalars().first()
 
-        if not user:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="User not found",
-            )
+    #     if not user:
+    #         raise HTTPException(
+    #             status_code=status.HTTP_404_NOT_FOUND,
+    #             detail="User not found",
+    #         )
     
+    if post.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to update this post",
+        )
+
     post.title = post_data.title
     post.content = post_data.content
-    post.user_id = post_data.user_id
+    # post.user_id = post_data.user_id
 
     await db.commit()
     await db.refresh(post)
@@ -100,7 +107,7 @@ async def update_post_full(post_id : int,post_data: PostCreate, db: Annotated[As
 
 
 @router.patch("/{post_id}", response_model=PostResponse)
-async def partially_update_post(post_id : int,post_data: PostUpdate, db: Annotated[AsyncSession, Depends(get_db)]):
+async def partially_update_post(post_id : int,post_data: PostUpdate, current_user : current_user,db: Annotated[AsyncSession, Depends(get_db)]):
 
     result = await db.execute(
         select(models.Post).where(models.Post.id == post_id)
@@ -112,7 +119,12 @@ async def partially_update_post(post_id : int,post_data: PostUpdate, db: Annotat
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
 
     
-    
+    if post.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to update this post",
+        )
+
     updated_post = post_data.model_dump(exclude_unset=True)
 
     for field, value in updated_post.items():
@@ -123,7 +135,7 @@ async def partially_update_post(post_id : int,post_data: PostUpdate, db: Annotat
     return post
 
 @router.delete("/{post_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def depete_post (post_id : int, db: Annotated[AsyncSession, Depends(get_db)]):
+async def depete_post (post_id : int,current_user : current_user, db: Annotated[AsyncSession, Depends(get_db)]):
 
     result = await db.execute(
         select(models.Post).where(models.Post.id == post_id)
@@ -134,5 +146,11 @@ async def depete_post (post_id : int, db: Annotated[AsyncSession, Depends(get_db
     if not post :
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Post not found")
 
+    if post.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to update the post"
+        )
+    
     await db.delete(post)
     await db.commit()
